@@ -32,7 +32,7 @@ jobs:
   snapshot-without-archunit-tests:
     uses: ./.github/workflows/ci.yml
     with:
-      flink_version: 1.17-SNAPSHOT
+      flink_version: 1.20-SNAPSHOT
       skip_archunit_tests: true
   # we need to test the connectors against last 2 flink major versions.
   # let's say the connector under test was built against flink 1.18.0, disable the archunit tests when tested against 1.17.2
@@ -63,7 +63,7 @@ jobs:
   optional_maven_profile:
     uses: ./.github/workflows/ci.yml
     with:
-      flink_version: 1.17-SNAPSHOT
+      flink_version: 1.20-SNAPSHOT
       connector_branch: ci_utils
       jdk_version: 11
       optional_maven_profiles: "java11,java11-target"
