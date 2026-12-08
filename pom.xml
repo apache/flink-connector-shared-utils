@@ -38,7 +38,7 @@ under the License.
 	<packaging>pom</packaging>
 
 	<properties>
-		<flink.version>1.18.0</flink.version>
+		<flink.version>1.20.6</flink.version>
 		<japicmp.referenceVersion>1.16.0</japicmp.referenceVersion>
 		<archunit.version>1.0.0</archunit.version>
 		<slf4j.version>1.7.36</slf4j.version>
@@ -59,6 +59,13 @@ under the License.
 				<groupId>org.slf4j</groupId>
 				<artifactId>slf4j-api</artifactId>
 				<version>${slf4j.version}</version>
+			</dependency>
+
+			<!-- for dependency convergence: flink-core 1.20+ pulls newer commons-lang3 via commons-compress -->
+			<dependency>
+				<groupId>org.apache.commons</groupId>
+				<artifactId>commons-lang3</artifactId>
+				<version>3.12.0</version>
 			</dependency>
 
 			<dependency>
