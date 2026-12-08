@@ -406,7 +406,7 @@ jobs:
       - run: echo "Running CI pipeline for Flink ${{ env.RESOLVED_FLINK_VERSION }} / JDK ${{ matrix.jdk }}"
 
       - name: Check out repository code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: "${{ inputs.connector_branch }}"
 

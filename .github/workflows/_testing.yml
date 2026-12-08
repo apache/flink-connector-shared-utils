@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Check that ci.yml and python_ci.yml share the same resolver helpers
         run: |
           extract() { sed -n '/# BEGIN shared resolver helpers/,/# END shared resolver helpers/p' "$1"; }
