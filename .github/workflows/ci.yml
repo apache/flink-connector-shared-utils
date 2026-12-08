@@ -77,6 +77,9 @@ jobs:
     outputs:
       resolved_version: ${{ steps.resolve.outputs.resolved_version }}
       binary_url: ${{ steps.resolve.outputs.binary_url }}
+      checksum_url: ${{ steps.resolve.outputs.checksum_url }}
+      checksum_mode: ${{ steps.resolve.outputs.checksum_mode }}
+      source_host: ${{ steps.resolve.outputs.source_host }}
       cache_binary: ${{ steps.resolve.outputs.cache_binary }}
       cache_key: ${{ steps.resolve.outputs.cache_key }}
       cache_restore_key: ${{ steps.resolve.outputs.cache_restore_key }}
@@ -94,6 +97,7 @@ jobs:
           set -euo pipefail
 
           FLINK_DLCDN_BASE_URL="${FLINK_DLCDN_BASE_URL:-https://dlcdn.apache.org/flink}"
+          FLINK_DOWNLOADS_BASE_URL="${FLINK_DOWNLOADS_BASE_URL:-https://downloads.apache.org/flink}"
           FLINK_ARCHIVE_BASE_URL="${FLINK_ARCHIVE_BASE_URL:-https://archive.apache.org/dist/flink}"
           FLINK_NIGHTLY_BASE_URL="${FLINK_NIGHTLY_BASE_URL:-https://s3.amazonaws.com/flink-nightly}"
           # BEGIN shared resolver helpers: keep identical in ci.yml and python_ci.yml (checked in _testing.yml).
@@ -186,6 +190,9 @@ jobs:
 
           resolved_version=""
           binary_url=""
+          checksum_url=""
+          checksum_mode="strict"
+          source_host=""
           cache_binary="true"
           cache_key=""
           cache_restore_key=""
@@ -196,6 +203,10 @@ jobs:
           if [[ -n "$INPUT_FLINK_URL" ]]; then
             resolved_version="$INPUT_FLINK_VERSION"
             binary_url="$INPUT_FLINK_URL"
+            checksum_url="${INPUT_FLINK_URL}.sha512"
+            checksum_mode="best_effort"
+            custom_host=$(printf '%s' "$INPUT_FLINK_URL" | sed -E 's|^https?://([^/]+).*|\1|')
+            source_host="${custom_host} (custom flink_url)"
             if [[ "$INPUT_CACHE_FLINK_BINARY" == "true" ]]; then
               cache_binary="true"
               cache_key="$INPUT_FLINK_URL"
@@ -206,6 +217,9 @@ jobs:
           elif [[ "$INPUT_FLINK_VERSION" == *-SNAPSHOT ]]; then
             resolved_version="$INPUT_FLINK_VERSION"
             binary_url="${FLINK_NIGHTLY_BASE_URL}/flink-${resolved_version}-bin-scala_2.12.tgz"
+            checksum_url="${binary_url}.sha512"
+            checksum_mode="strict"
+            source_host="s3.amazonaws.com/flink-nightly"
             cache_binary="false"
             resolution_reason="SNAPSHOT passthrough (uncached)"
           elif [[ "$INPUT_PIN_EXACT" == "true" ]] || [[ ! "$INPUT_FLINK_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
@@ -219,11 +233,15 @@ jobs:
             dl_code=$(probe_http_code "$dlcdn_url")
             if [[ "$dl_code" == "200" || "$dl_code" == "206" ]]; then
               binary_url="$dlcdn_url"
+              checksum_url="${FLINK_DOWNLOADS_BASE_URL}/flink-${resolved_version}/flink-${resolved_version}-bin-scala_2.12.tgz.sha512"
+              source_host="dlcdn.apache.org"
             elif [[ "$dl_code" == "404" ]]; then
               echo "Primary host dlcdn.apache.org returned HTTP 404 for ${resolved_version}; falling back to archive.apache.org"
               arch_code=$(probe_http_code "$archive_url")
               if [[ "$arch_code" == "200" || "$arch_code" == "206" ]]; then
                 binary_url="$archive_url"
+                checksum_url="${archive_url}.sha512"
+                source_host="archive.apache.org"
               else
                 echo "::error::Flink binary flink-${resolved_version}-bin-scala_2.12.tgz not found (dlcdn.apache.org: HTTP 404, archive.apache.org: HTTP ${arch_code})."
                 exit 1
@@ -278,6 +296,8 @@ jobs:
               if [[ "$dl_code" == "200" || "$dl_code" == "206" ]]; then
                 resolved_version="$cand"
                 binary_url="$cand_url"
+                checksum_url="${FLINK_DOWNLOADS_BASE_URL}/flink-${cand}/flink-${cand}-bin-scala_2.12.tgz.sha512"
+                source_host="dlcdn.apache.org"
                 resolution_reason="latest on dlcdn.apache.org"
                 break
               elif [[ "$dl_code" == "404" ]]; then
@@ -315,6 +335,8 @@ jobs:
                 if [[ "$arch_code" == "200" || "$arch_code" == "206" ]]; then
                   resolved_version="$cand"
                   binary_url="$cand_url"
+                  checksum_url="${cand_url}.sha512"
+                  source_host="archive.apache.org"
                   resolution_reason="EOL minor fallback (archive.apache.org)"
                   echo "::warning::Flink minor line ${minor} is no longer on dlcdn.apache.org; using ${resolved_version} from archive.apache.org."
                   break
@@ -343,11 +365,14 @@ jobs:
           fi
 
           echo "Resolved Flink version: ${resolved_version} (${resolution_reason})"
-          echo "Binary URL: ${binary_url} (caching=${cache_binary})"
+          echo "Binary URL: ${binary_url} (host=${source_host}, caching=${cache_binary})"
 
           {
             echo "resolved_version=${resolved_version}"
             echo "binary_url=${binary_url}"
+            echo "checksum_url=${checksum_url}"
+            echo "checksum_mode=${checksum_mode}"
+            echo "source_host=${source_host}"
             echo "cache_binary=${cache_binary}"
             echo "cache_key=${cache_key}"
             echo "cache_restore_key=${cache_restore_key}"
@@ -371,6 +396,9 @@ jobs:
       MVN_LICENSE_OUTPUT_FILE: "/tmp/mvn_license_output.out"
       MVN_VALIDATION_DIR: "/tmp/flink-validation-deployment"
       binary_url: ${{ needs.resolve_flink_version.outputs.binary_url }}
+      checksum_url: ${{ needs.resolve_flink_version.outputs.checksum_url }}
+      checksum_mode: ${{ needs.resolve_flink_version.outputs.checksum_mode }}
+      source_host: ${{ needs.resolve_flink_version.outputs.source_host }}
       cache_binary: ${{ needs.resolve_flink_version.outputs.cache_binary }}
       cache_key: ${{ needs.resolve_flink_version.outputs.cache_key }}
       cache_restore_key: ${{ needs.resolve_flink_version.outputs.cache_restore_key }}
@@ -429,10 +457,117 @@ jobs:
           key: ${{ env.cache_key }}
           restore-keys: ${{ env.cache_restore_key }}
 
-      - name: Download Flink binary
-        working-directory: ${{ env.FLINK_CACHE_DIR }}
+      - name: Download and verify Flink binary
+        shell: bash
         if: ${{ steps.restore-cache-flink.outputs.cache-matched-key == '' }}
-        run: wget -q -c ${{ env.binary_url }} -O - | tar -xz
+        env:
+          BINARY_URL: ${{ env.binary_url }}
+          CHECKSUM_URL: ${{ env.checksum_url }}
+          CHECKSUM_MODE: ${{ env.checksum_mode }}
+          SOURCE_HOST: ${{ env.source_host }}
+          RESOLVED_VERSION: ${{ env.RESOLVED_FLINK_VERSION }}
+          TARGET_DIR: ${{ env.FLINK_CACHE_DIR }}
+        run: |
+          set -euo pipefail
+
+          CURL_RETRY_MAX="${CURL_RETRY_MAX:-3}"
+          CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-5}"
+          CURL_CONNECT_TIMEOUT="${CURL_CONNECT_TIMEOUT:-20}"
+          CURL_SPEED_LIMIT="${CURL_SPEED_LIMIT:-10240}"
+          CURL_SPEED_TIME="${CURL_SPEED_TIME:-60}"
+
+          compute_sha512() {
+            if command -v sha512sum >/dev/null 2>&1; then
+              sha512sum "$1" | awk '{print $1}'
+            else
+              shasum -a 512 "$1" | awk '{print $1}'
+            fi
+          }
+
+          download_with_retry() {
+            local url="$1"
+            local dest="$2"
+            local attempt=1
+            local max_attempts=$((CURL_RETRY_MAX + 1))
+            local code="000"
+            local rc=0
+            while [[ "$attempt" -le "$max_attempts" ]]; do
+              code=$(curl -sS -L -o "$dest" -w '%{http_code}' \
+                --connect-timeout "$CURL_CONNECT_TIMEOUT" \
+                --speed-limit "$CURL_SPEED_LIMIT" \
+                --speed-time "$CURL_SPEED_TIME" \
+                "$url" 2>"${dest}.err") && rc=0 || rc=$?
+              code="${code:-000}"
+              if [[ "$rc" -eq 0 ]] && [[ "$code" == "200" || "$code" == "206" ]]; then
+                rm -f "${dest}.err"
+                echo "$code"
+                return 0
+              fi
+              if [[ "$code" == "404" || "$code" == "403" ]]; then
+                rm -f "$dest" "${dest}.err"
+                echo "$code"
+                return 1
+              fi
+              if [[ "$attempt" -lt "$max_attempts" ]]; then
+                local wait_s=$((CURL_RETRY_DELAY * attempt))
+                echo "Transient HTTP ${code} (curl exit ${rc}) downloading ${url} (attempt ${attempt}/${max_attempts}); retrying in ${wait_s}s..." >&2
+                sleep "$wait_s"
+              fi
+              attempt=$((attempt + 1))
+            done
+            echo "Giving up on ${url} after ${max_attempts} attempts (HTTP ${code}, curl exit ${rc})." >&2
+            if [[ -s "${dest}.err" ]]; then
+              cat "${dest}.err" >&2
+            fi
+            rm -f "$dest" "${dest}.err"
+            echo "$code"
+            return 1
+          }
+
+          tmp_dir=$(mktemp -d)
+          trap 'rm -rf "$tmp_dir"' EXIT
+
+          tarball="${tmp_dir}/flink-${RESOLVED_VERSION}.tgz"
+          sha_file="${tmp_dir}/flink-${RESOLVED_VERSION}.tgz.sha512"
+
+          dl_code=""
+          if ! dl_code=$(download_with_retry "$BINARY_URL" "$tarball"); then
+            echo "::error::Failed to download Flink ${RESOLVED_VERSION} binary from ${BINARY_URL} (HTTP ${dl_code})."
+            exit 1
+          fi
+          echo "Downloaded from host: ${SOURCE_HOST} (HTTP ${dl_code})"
+
+          checksum_result="OK"
+          sha_code=""
+          if sha_code=$(download_with_retry "$CHECKSUM_URL" "$sha_file"); then
+            first_line=$(head -n 1 "$sha_file")
+            if [[ "$first_line" == *:* ]]; then
+              expected_hash=$(sed 's/^[^:]*://' "$sha_file" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+            else
+              expected_hash=$(awk '{print $1; exit}' "$sha_file" | tr '[:upper:]' '[:lower:]')
+            fi
+            if [[ ! "$expected_hash" =~ ^[0-9a-f]{128}$ ]]; then
+              echo "::error::Malformed SHA-512 checksum file from ${CHECKSUM_URL}."
+              exit 1
+            fi
+            actual_hash=$(compute_sha512 "$tarball" | tr '[:upper:]' '[:lower:]')
+            if [[ "$expected_hash" != "$actual_hash" ]]; then
+              echo "::error::SHA-512 checksum mismatch for Flink ${RESOLVED_VERSION} from ${BINARY_URL} (expected=${expected_hash}, actual=${actual_hash})."
+              exit 1
+            fi
+            echo "Checksum verification (sha512): OK"
+          else
+            if [[ "$CHECKSUM_MODE" == "best_effort" && "$sha_code" == "404" ]]; then
+              checksum_result="SKIPPED (custom flink_url .sha512 returned HTTP 404)"
+              echo "::notice::No .sha512 found at ${CHECKSUM_URL} (HTTP 404) for custom flink_url; proceeding without checksum verification."
+            else
+              echo "::error::Failed to download SHA-512 checksum from ${CHECKSUM_URL} (HTTP ${sha_code})."
+              exit 1
+            fi
+          fi
+
+          tar -xzf "$tarball" -C "$TARGET_DIR"
+          echo "checksum_result=${checksum_result}" >> "${GITHUB_ENV}"
 
       - name: Cache Flink binary
         if: ${{ env.cache_binary == 'true' }}
@@ -441,6 +576,50 @@ jobs:
         with:
           path: ${{ env.FLINK_CACHE_DIR }}
           key: ${{ env.cache_key }}
+
+      - name: Verify Flink binary and print provenance
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.flink_version }}
+          RESOLVED_VERSION: ${{ env.RESOLVED_FLINK_VERSION }}
+          SOURCE_HOST: ${{ env.source_host }}
+          CACHE_BINARY: ${{ env.cache_binary }}
+          CACHE_KEY: ${{ env.cache_key }}
+          CACHE_HIT: ${{ steps.restore-cache-flink.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.restore-cache-flink.outputs.cache-matched-key }}
+          CHECKSUM_RESULT: ${{ env.checksum_result }}
+          TARGET_DIR: ${{ env.FLINK_CACHE_DIR }}
+          MATRIX_JDK: ${{ matrix.jdk }}
+        run: |
+          set -euo pipefail
+
+          dist_dir="${TARGET_DIR}/flink-${RESOLVED_VERSION}"
+          if [[ ! -d "$dist_dir" ]]; then
+            echo "::error::Expected Flink distribution directory '${dist_dir}' was not found after restore/extract."
+            exit 1
+          fi
+
+          if [[ "$CACHE_BINARY" != "true" ]]; then
+            cache_status="disabled"
+          elif [[ "$CACHE_HIT" == "true" ]]; then
+            cache_status="hit (key=${CACHE_KEY})"
+          elif [[ -n "$CACHE_MATCHED_KEY" ]]; then
+            cache_status="migrated (matched_key=${CACHE_MATCHED_KEY})"
+          else
+            cache_status="miss (key=${CACHE_KEY})"
+          fi
+
+          checksum_display="${CHECKSUM_RESULT:-skipped (from cache)}"
+
+          echo "Flink binary provenance: requested=${REQUESTED_VERSION} resolved=${RESOLVED_VERSION} source=${SOURCE_HOST} checksum=${checksum_display} cache=${cache_status}"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Flink Binary Provenance (JDK ${MATRIX_JDK:-unknown})"
+              echo "| Requested | Resolved | Source Host | Checksum | Cache |"
+              echo "| :--- | :--- | :--- | :--- | :--- |"
+              echo "| \`${REQUESTED_VERSION}\` | \`${RESOLVED_VERSION}\` | \`${SOURCE_HOST}\` | ${checksum_display} | ${cache_status} |"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
       - name: Compile and test
         timeout-minutes: ${{ inputs.timeout_test }}
