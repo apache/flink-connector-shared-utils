@@ -1,0 +1,386 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+################################################################################
+
+# Resolves the Flink version for ci.yml and python_ci.yml. They call it with a ./ path, which
+# GitHub takes from the same commit as the calling workflow, so a connector calling ci.yml@ci_utils
+# also runs this file from ci_utils.
+
+on:
+  workflow_call:
+    inputs:
+      flink_version:
+        description: "Flink version to resolve (e.g. '2.3' or '2.3.0' resolves to latest 2.3.x patch unless pin_exact_flink_version is true; '*-SNAPSHOT' is passed through)."
+        required: true
+        type: string
+      flink_url:
+        description: "Url to Flink binary. If set, resolution is skipped."
+        required: false
+        type: string
+      cache_flink_binary:
+        description: "Whether to cache a binary given by 'flink_url'."
+        required: false
+        type: boolean
+      pin_exact_flink_version:
+        description: "If true, disable automatic latest-patch resolution and use the exact 'flink_version' specified."
+        required: false
+        default: false
+        type: boolean
+      locate_binary:
+        description: "Whether to probe for the binary of a pinned or non-semver version. python_ci.yml only needs the version."
+        required: false
+        default: true
+        type: boolean
+    outputs:
+      resolved_version:
+        value: ${{ jobs.resolve.outputs.resolved_version }}
+      binary_url:
+        value: ${{ jobs.resolve.outputs.binary_url }}
+      checksum_url:
+        value: ${{ jobs.resolve.outputs.checksum_url }}
+      checksum_mode:
+        value: ${{ jobs.resolve.outputs.checksum_mode }}
+      source_host:
+        value: ${{ jobs.resolve.outputs.source_host }}
+      cache_binary:
+        value: ${{ jobs.resolve.outputs.cache_binary }}
+      cache_key:
+        value: ${{ jobs.resolve.outputs.cache_key }}
+      cache_restore_key:
+        value: ${{ jobs.resolve.outputs.cache_restore_key }}
+      resolution_reason:
+        value: ${{ jobs.resolve.outputs.resolution_reason }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      resolved_version: ${{ steps.resolve.outputs.resolved_version }}
+      binary_url: ${{ steps.resolve.outputs.binary_url }}
+      checksum_url: ${{ steps.resolve.outputs.checksum_url }}
+      checksum_mode: ${{ steps.resolve.outputs.checksum_mode }}
+      source_host: ${{ steps.resolve.outputs.source_host }}
+      cache_binary: ${{ steps.resolve.outputs.cache_binary }}
+      cache_key: ${{ steps.resolve.outputs.cache_key }}
+      cache_restore_key: ${{ steps.resolve.outputs.cache_restore_key }}
+      resolution_reason: ${{ steps.resolve.outputs.resolution_reason }}
+    steps:
+      - name: "Resolve Flink version and binary URL"
+        id: resolve
+        shell: bash
+        env:
+          INPUT_FLINK_VERSION: ${{ inputs.flink_version }}
+          INPUT_FLINK_URL: ${{ inputs.flink_url }}
+          INPUT_CACHE_FLINK_BINARY: ${{ inputs.cache_flink_binary }}
+          INPUT_PIN_EXACT: ${{ inputs.pin_exact_flink_version }}
+          INPUT_LOCATE_BINARY: ${{ inputs.locate_binary }}
+        run: |
+          set -euo pipefail
+
+          FLINK_DLCDN_BASE_URL="${FLINK_DLCDN_BASE_URL:-https://dlcdn.apache.org/flink}"
+          FLINK_DOWNLOADS_BASE_URL="${FLINK_DOWNLOADS_BASE_URL:-https://downloads.apache.org/flink}"
+          FLINK_ARCHIVE_BASE_URL="${FLINK_ARCHIVE_BASE_URL:-https://archive.apache.org/dist/flink}"
+          FLINK_NIGHTLY_BASE_URL="${FLINK_NIGHTLY_BASE_URL:-https://s3.amazonaws.com/flink-nightly}"
+          CURL_RETRY_MAX="${CURL_RETRY_MAX:-3}"
+          CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-5}"
+          CURL_CONNECT_TIMEOUT="${CURL_CONNECT_TIMEOUT:-20}"
+          CURL_PROBE_MAX_TIME="${CURL_PROBE_MAX_TIME:-30}"
+
+          extract_minor_versions() {
+            local html_file="$1"
+            local minor="$2"
+            awk -v minor="$minor" '
+              {
+                line = $0
+                while (match(line, /href="flink-[0-9]+\.[0-9]+\.[0-9]+\/"/)) {
+                  token = substr(line, RSTART + 12, RLENGTH - 14)
+                  n = split(token, parts, ".")
+                  if (n == 3 && (parts[1] "." parts[2]) == minor) {
+                    print parts[3] " " token
+                  }
+                  line = substr(line, RSTART + RLENGTH)
+                }
+              }
+            ' "$html_file" | sort -k1,1nr -u | awk '{print $2}'
+          }
+
+          probe_http_code() {
+            local url="$1"
+            local attempt=1
+            local max_attempts=$((CURL_RETRY_MAX + 1))
+            local code="000"
+            local rc=0
+            while [[ "$attempt" -le "$max_attempts" ]]; do
+              code=$(curl -sS -I -L -o /dev/null -w '%{http_code}' \
+                --connect-timeout "$CURL_CONNECT_TIMEOUT" \
+                --max-time "$CURL_PROBE_MAX_TIME" \
+                "$url" 2>/dev/null) && rc=0 || rc=$?
+              code="${code:-000}"
+              if [[ "$rc" -eq 0 ]] && [[ "$code" == "200" || "$code" == "206" || "$code" == "404" || "$code" == "403" ]]; then
+                echo "$code"
+                return 0
+              fi
+              if [[ "$attempt" -lt "$max_attempts" ]]; then
+                local wait_s=$((CURL_RETRY_DELAY * attempt))
+                echo "Transient HTTP ${code} (curl exit ${rc}) probing ${url} (attempt ${attempt}/${max_attempts}); retrying in ${wait_s}s..." >&2
+                sleep "$wait_s"
+              fi
+              attempt=$((attempt + 1))
+            done
+            echo "Giving up on ${url} after ${max_attempts} attempts (HTTP ${code}, curl exit ${rc})." >&2
+            echo "$code"
+            return 0
+          }
+
+          fetch_file_with_retry() {
+            local url="$1"
+            local dest="$2"
+            local attempt=1
+            local max_attempts=$((CURL_RETRY_MAX + 1))
+            local code="000"
+            local rc=0
+            while [[ "$attempt" -le "$max_attempts" ]]; do
+              code=$(curl -sS -L -o "$dest" -w '%{http_code}' \
+                --connect-timeout "$CURL_CONNECT_TIMEOUT" \
+                --max-time "$CURL_PROBE_MAX_TIME" \
+                "$url" 2>/dev/null) && rc=0 || rc=$?
+              code="${code:-000}"
+              if [[ "$rc" -eq 0 ]] && [[ "$code" == "200" || "$code" == "206" ]]; then
+                echo "$code"
+                return 0
+              fi
+              if [[ "$code" == "404" || "$code" == "403" ]]; then
+                rm -f "$dest"
+                echo "$code"
+                return 1
+              fi
+              if [[ "$attempt" -lt "$max_attempts" ]]; then
+                local wait_s=$((CURL_RETRY_DELAY * attempt))
+                echo "Transient HTTP ${code} (curl exit ${rc}) fetching ${url} (attempt ${attempt}/${max_attempts}); retrying in ${wait_s}s..." >&2
+                sleep "$wait_s"
+              fi
+              attempt=$((attempt + 1))
+            done
+            echo "Giving up on ${url} after ${max_attempts} attempts (HTTP ${code}, curl exit ${rc})." >&2
+            rm -f "$dest"
+            echo "$code"
+            return 1
+          }
+
+          resolved_version=""
+          binary_url=""
+          checksum_url=""
+          checksum_mode="strict"
+          source_host=""
+          cache_binary="true"
+          cache_key=""
+          cache_restore_key=""
+          resolution_reason=""
+
+          echo "Requested Flink version: ${INPUT_FLINK_VERSION}"
+
+          if [[ -n "$INPUT_FLINK_URL" ]]; then
+            resolved_version="$INPUT_FLINK_VERSION"
+            binary_url="$INPUT_FLINK_URL"
+            checksum_url="${INPUT_FLINK_URL}.sha512"
+            checksum_mode="best_effort"
+            custom_host=$(printf '%s' "$INPUT_FLINK_URL" | sed -E 's|^https?://([^/]+).*|\1|')
+            source_host="${custom_host} (custom flink_url)"
+            if [[ "$INPUT_CACHE_FLINK_BINARY" == "true" ]]; then
+              cache_binary="true"
+              cache_key="$INPUT_FLINK_URL"
+            else
+              cache_binary="false"
+            fi
+            resolution_reason="custom flink_url, resolution skipped"
+          elif [[ "$INPUT_FLINK_VERSION" == *-SNAPSHOT ]]; then
+            resolved_version="$INPUT_FLINK_VERSION"
+            binary_url="${FLINK_NIGHTLY_BASE_URL}/flink-${resolved_version}-bin-scala_2.12.tgz"
+            checksum_url="${binary_url}.sha512"
+            checksum_mode="strict"
+            source_host="s3.amazonaws.com/flink-nightly"
+            cache_binary="false"
+            resolution_reason="SNAPSHOT passthrough (uncached)"
+          elif [[ "$INPUT_PIN_EXACT" == "true" ]] || [[ ! "$INPUT_FLINK_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            if [[ "$INPUT_PIN_EXACT" == "true" ]] && [[ "$INPUT_FLINK_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::pin_exact_flink_version=true requires a full version with patch number (got '${INPUT_FLINK_VERSION}')."
+              exit 1
+            fi
+            resolved_version="$INPUT_FLINK_VERSION"
+            if [[ "$INPUT_LOCATE_BINARY" == "true" ]]; then
+              dlcdn_url="${FLINK_DLCDN_BASE_URL}/flink-${resolved_version}/flink-${resolved_version}-bin-scala_2.12.tgz"
+              archive_url="${FLINK_ARCHIVE_BASE_URL}/flink-${resolved_version}/flink-${resolved_version}-bin-scala_2.12.tgz"
+              dl_code=$(probe_http_code "$dlcdn_url")
+              if [[ "$dl_code" == "200" || "$dl_code" == "206" ]]; then
+                binary_url="$dlcdn_url"
+                checksum_url="${FLINK_DOWNLOADS_BASE_URL}/flink-${resolved_version}/flink-${resolved_version}-bin-scala_2.12.tgz.sha512"
+                source_host="dlcdn.apache.org"
+              elif [[ "$dl_code" == "404" ]]; then
+                echo "Primary host dlcdn.apache.org returned HTTP 404 for ${resolved_version}; falling back to archive.apache.org"
+                arch_code=$(probe_http_code "$archive_url")
+                if [[ "$arch_code" == "200" || "$arch_code" == "206" ]]; then
+                  binary_url="$archive_url"
+                  checksum_url="${archive_url}.sha512"
+                  source_host="archive.apache.org"
+                else
+                  echo "::error::Flink binary flink-${resolved_version}-bin-scala_2.12.tgz not found (dlcdn.apache.org: HTTP 404, archive.apache.org: HTTP ${arch_code})."
+                  exit 1
+                fi
+              else
+                echo "::error::Could not probe dlcdn.apache.org for Flink ${resolved_version} (HTTP ${dl_code}); refusing to fall back to archive.apache.org."
+                exit 1
+              fi
+            fi
+            cache_binary="true"
+            cache_key="flink-binary-v1-${resolved_version}-scala_2.12"
+            cache_restore_key="${FLINK_DLCDN_BASE_URL}/flink-${resolved_version}/flink-${resolved_version}-bin-scala_2.12.tgz"
+            if [[ "$INPUT_PIN_EXACT" == "true" ]]; then
+              resolution_reason="pin_exact_flink_version=true"
+            else
+              resolution_reason="non-semver passthrough"
+            fi
+          else
+            if [[ "$INPUT_FLINK_VERSION" =~ ^([0-9]+\.[0-9]+)\.([0-9]+)$ ]]; then
+              minor="${BASH_REMATCH[1]}"
+              min_patch="${BASH_REMATCH[2]}"
+            else
+              minor="$INPUT_FLINK_VERSION"
+              min_patch="0"
+            fi
+
+            list_dir=$(mktemp -d)
+            trap 'rm -rf "$list_dir"' EXIT
+            dlcdn_index="${list_dir}/dlcdn.html"
+            dl_idx_code=""
+            if ! dl_idx_code=$(fetch_file_with_retry "${FLINK_DLCDN_BASE_URL}/" "$dlcdn_index"); then
+              echo "::error::Failed to list Flink releases from ${FLINK_DLCDN_BASE_URL}/ (HTTP ${dl_idx_code}); refusing to fall back to archive.apache.org."
+              exit 1
+            fi
+
+            latest_known=""
+            dlcdn_eligible=()
+            while IFS= read -r ver; do
+              [[ -z "$ver" ]] && continue
+              if [[ -z "$latest_known" ]]; then
+                latest_known="$ver"
+              fi
+              patch_num="${ver##*.}"
+              if [[ "$patch_num" -ge "$min_patch" ]]; then
+                dlcdn_eligible+=("$ver")
+              fi
+            done < <(extract_minor_versions "$dlcdn_index" "$minor")
+
+            for cand in "${dlcdn_eligible[@]}"; do
+              cand_url="${FLINK_DLCDN_BASE_URL}/flink-${cand}/flink-${cand}-bin-scala_2.12.tgz"
+              dl_code=$(probe_http_code "$cand_url")
+              if [[ "$dl_code" == "200" || "$dl_code" == "206" ]]; then
+                resolved_version="$cand"
+                binary_url="$cand_url"
+                checksum_url="${FLINK_DOWNLOADS_BASE_URL}/flink-${cand}/flink-${cand}-bin-scala_2.12.tgz.sha512"
+                source_host="dlcdn.apache.org"
+                resolution_reason="latest on dlcdn.apache.org"
+                break
+              elif [[ "$dl_code" == "404" ]]; then
+                echo "Candidate ${cand} directory exists on dlcdn.apache.org but tarball returned HTTP 404; checking next candidate..."
+              else
+                echo "::error::Could not probe dlcdn.apache.org for Flink ${cand} (HTTP ${dl_code}); refusing to fall back to archive.apache.org."
+                exit 1
+              fi
+            done
+
+            if [[ -z "$resolved_version" ]]; then
+              echo "No ${minor}.x (>= ${minor}.${min_patch}) binary on dlcdn.apache.org; checking archive.apache.org"
+              archive_index="${list_dir}/archive.html"
+              arch_idx_code=""
+              if ! arch_idx_code=$(fetch_file_with_retry "${FLINK_ARCHIVE_BASE_URL}/" "$archive_index"); then
+                echo "::error::Failed to list Flink releases from ${FLINK_ARCHIVE_BASE_URL}/ (HTTP ${arch_idx_code})."
+                exit 1
+              fi
+
+              archive_eligible=()
+              while IFS= read -r ver; do
+                [[ -z "$ver" ]] && continue
+                if [[ -z "$latest_known" ]]; then
+                  latest_known="$ver"
+                fi
+                patch_num="${ver##*.}"
+                if [[ "$patch_num" -ge "$min_patch" ]]; then
+                  archive_eligible+=("$ver")
+                fi
+              done < <(extract_minor_versions "$archive_index" "$minor")
+
+              for cand in "${archive_eligible[@]}"; do
+                cand_url="${FLINK_ARCHIVE_BASE_URL}/flink-${cand}/flink-${cand}-bin-scala_2.12.tgz"
+                arch_code=$(probe_http_code "$cand_url")
+                if [[ "$arch_code" == "200" || "$arch_code" == "206" ]]; then
+                  resolved_version="$cand"
+                  binary_url="$cand_url"
+                  checksum_url="${cand_url}.sha512"
+                  source_host="archive.apache.org"
+                  resolution_reason="EOL minor fallback (archive.apache.org)"
+                  echo "::warning::Flink minor line ${minor} is no longer on dlcdn.apache.org; using ${resolved_version} from archive.apache.org."
+                  break
+                elif [[ "$arch_code" == "404" ]]; then
+                  continue
+                else
+                  echo "::error::Could not probe archive.apache.org for Flink ${cand} (HTTP ${arch_code})."
+                  exit 1
+                fi
+              done
+            fi
+
+            if [[ -z "$resolved_version" ]]; then
+              if [[ -n "$latest_known" ]]; then
+                echo "::error::No released Flink version >= ${INPUT_FLINK_VERSION} found in minor line ${minor} (latest available: ${latest_known}). Refusing to downgrade."
+                exit 1
+              else
+                echo "::error::Failed to resolve Flink ${INPUT_FLINK_VERSION}. Hosts tried: dlcdn.apache.org (no ${minor}.x binary), archive.apache.org (no ${minor}.x binary)."
+                exit 1
+              fi
+            fi
+
+            cache_binary="true"
+            cache_key="flink-binary-v1-${resolved_version}-scala_2.12"
+            cache_restore_key="${FLINK_DLCDN_BASE_URL}/flink-${resolved_version}/flink-${resolved_version}-bin-scala_2.12.tgz"
+          fi
+
+          echo "Resolved Flink version: ${resolved_version} (${resolution_reason})"
+          if [[ -n "$binary_url" ]]; then
+            echo "Binary URL: ${binary_url} (host=${source_host}, caching=${cache_binary})"
+          fi
+
+          {
+            echo "resolved_version=${resolved_version}"
+            echo "binary_url=${binary_url}"
+            echo "checksum_url=${checksum_url}"
+            echo "checksum_mode=${checksum_mode}"
+            echo "source_host=${source_host}"
+            echo "cache_binary=${cache_binary}"
+            echo "cache_key=${cache_key}"
+            echo "cache_restore_key=${cache_restore_key}"
+            echo "resolution_reason=${resolution_reason}"
+          } >> "${GITHUB_OUTPUT}"
+
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Flink Version Resolution"
+              echo "| Requested | Resolved | Resolution |"
+              echo "| :--- | :--- | :--- |"
+              echo "| \`${INPUT_FLINK_VERSION}\` | \`${resolved_version}\` | ${resolution_reason} |"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
