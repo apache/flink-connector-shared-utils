@@ -86,3 +86,19 @@ jobs:
     with:
       flink_version: ${{ matrix.flink_branches.flink }}
       connector_branch: ${{ matrix.flink_branches.branch }}
+  resolver-helpers-in-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v6
+      - name: Check that ci.yml and python_ci.yml share the same resolver helpers
+        run: |
+          extract() { sed -n '/# BEGIN shared resolver helpers/,/# END shared resolver helpers/p' "$1"; }
+          if [[ -z "$(extract .github/workflows/ci.yml)" ]]; then
+            echo "::error::No shared resolver helpers found in ci.yml."
+            exit 1
+          fi
+          if ! diff <(extract .github/workflows/ci.yml) <(extract .github/workflows/python_ci.yml); then
+            echo "::error::The shared resolver helpers in ci.yml and python_ci.yml differ."
+            exit 1
+          fi
