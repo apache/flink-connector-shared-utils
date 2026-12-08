@@ -570,7 +570,7 @@ jobs:
           echo "checksum_result=${checksum_result}" >> "${GITHUB_ENV}"
 
       - name: Cache Flink binary
-        if: ${{ env.cache_binary == 'true' }}
+        if: ${{ env.cache_binary == 'true' && github.event_name != 'pull_request' && steps.restore-cache-flink.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6.1.0
         id: cache-flink
         with:
@@ -588,6 +588,7 @@ jobs:
           CACHE_HIT: ${{ steps.restore-cache-flink.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.restore-cache-flink.outputs.cache-matched-key }}
           CHECKSUM_RESULT: ${{ env.checksum_result }}
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_DIR: ${{ env.FLINK_CACHE_DIR }}
           MATRIX_JDK: ${{ matrix.jdk }}
         run: |
@@ -610,14 +611,18 @@ jobs:
           fi
 
           checksum_display="${CHECKSUM_RESULT:-skipped (from cache)}"
+          cache_saved="no"
+          if [[ "$CACHE_BINARY" == "true" && "$EVENT_NAME" != "pull_request" && "$CACHE_HIT" != "true" ]]; then
+            cache_saved="yes (key=${CACHE_KEY})"
+          fi
 
-          echo "Flink binary provenance: requested=${REQUESTED_VERSION} resolved=${RESOLVED_VERSION} source=${SOURCE_HOST} checksum=${checksum_display} cache=${cache_status}"
+          echo "Flink binary provenance: requested=${REQUESTED_VERSION} resolved=${RESOLVED_VERSION} source=${SOURCE_HOST} checksum=${checksum_display} cache=${cache_status} saved=${cache_saved}"
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
             {
               echo "### Flink Binary Provenance (JDK ${MATRIX_JDK:-unknown})"
-              echo "| Requested | Resolved | Source Host | Checksum | Cache |"
-              echo "| :--- | :--- | :--- | :--- | :--- |"
-              echo "| \`${REQUESTED_VERSION}\` | \`${RESOLVED_VERSION}\` | \`${SOURCE_HOST}\` | ${checksum_display} | ${cache_status} |"
+              echo "| Requested | Resolved | Source Host | Checksum | Cache | Cache Saved |"
+              echo "| :--- | :--- | :--- | :--- | :--- | :--- |"
+              echo "| \`${REQUESTED_VERSION}\` | \`${RESOLVED_VERSION}\` | \`${SOURCE_HOST}\` | ${checksum_display} | ${cache_status} | ${cache_saved} |"
             } >> "${GITHUB_STEP_SUMMARY}"
           fi
 
