@@ -67,6 +67,7 @@ on:
 
 jobs:
   resolve:
+    name: Resolve Flink version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
