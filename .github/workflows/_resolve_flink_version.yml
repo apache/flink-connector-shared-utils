@@ -34,6 +34,7 @@ on:
       cache_flink_binary:
         description: "Whether to cache a binary given by 'flink_url'."
         required: false
+        default: false
         type: boolean
       pin_exact_flink_version:
         description: "If true, disable automatic latest-patch resolution and use the exact 'flink_version' specified."
