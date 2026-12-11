@@ -1,0 +1,104 @@
+################################################################################
+#  Licensed to the Apache Software Foundation (ASF) under one
+#  or more contributor license agreements.  See the NOTICE file
+#  distributed with this work for additional information
+#  regarding copyright ownership.  The ASF licenses this file
+#  to you under the Apache License, Version 2.0 (the
+#  "License"); you may not use this file except in compliance
+#  with the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+# limitations under the License.
+################################################################################
+
+# Resolves the Flink version for ci.yml and python_ci.yml. They call it with a ./ path, which
+# GitHub takes from the same commit as the calling workflow, so a connector calling ci.yml@ci_utils
+# also runs this file from ci_utils.
+
+on:
+  workflow_call:
+    inputs:
+      flink_version:
+        description: "Flink version to resolve (e.g. '2.3' or '2.3.0' resolves to latest 2.3.x patch unless pin_exact_flink_version is true; '*-SNAPSHOT' is passed through)."
+        required: true
+        type: string
+      flink_url:
+        description: "Url to Flink binary. If set, resolution is skipped."
+        required: false
+        type: string
+      cache_flink_binary:
+        description: "Whether to cache a binary given by 'flink_url'."
+        required: false
+        default: false
+        type: boolean
+      pin_exact_flink_version:
+        description: "If true, disable automatic latest-patch resolution and use the exact 'flink_version' specified."
+        required: false
+        default: false
+        type: boolean
+      locate_binary:
+        description: "Whether to probe for the binary of a pinned or non-semver version. python_ci.yml only needs the version."
+        required: false
+        default: true
+        type: boolean
+    outputs:
+      resolved_version:
+        value: ${{ jobs.resolve.outputs.resolved_version }}
+      binary_url:
+        value: ${{ jobs.resolve.outputs.binary_url }}
+      checksum_url:
+        value: ${{ jobs.resolve.outputs.checksum_url }}
+      checksum_mode:
+        value: ${{ jobs.resolve.outputs.checksum_mode }}
+      source_host:
+        value: ${{ jobs.resolve.outputs.source_host }}
+      cache_binary:
+        value: ${{ jobs.resolve.outputs.cache_binary }}
+      cache_key:
+        value: ${{ jobs.resolve.outputs.cache_key }}
+      cache_restore_key:
+        value: ${{ jobs.resolve.outputs.cache_restore_key }}
+      resolution_reason:
+        value: ${{ jobs.resolve.outputs.resolution_reason }}
+
+jobs:
+  resolve:
+    name: Resolve Flink version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      resolved_version: ${{ steps.resolve.outputs.resolved_version }}
+      binary_url: ${{ steps.resolve.outputs.binary_url }}
+      checksum_url: ${{ steps.resolve.outputs.checksum_url }}
+      checksum_mode: ${{ steps.resolve.outputs.checksum_mode }}
+      source_host: ${{ steps.resolve.outputs.source_host }}
+      cache_binary: ${{ steps.resolve.outputs.cache_binary }}
+      cache_key: ${{ steps.resolve.outputs.cache_key }}
+      cache_restore_key: ${{ steps.resolve.outputs.cache_restore_key }}
+      resolution_reason: ${{ steps.resolve.outputs.resolution_reason }}
+    steps:
+      # job.workflow_repository and job.workflow_sha name this file's own repository and commit,
+      # not the caller's.
+      - name: Check out the resolver script
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: "Resolve Flink version and binary URL"
+        id: resolve
+        shell: bash
+        env:
+          INPUT_FLINK_VERSION: ${{ inputs.flink_version }}
+          INPUT_FLINK_URL: ${{ inputs.flink_url }}
+          INPUT_CACHE_FLINK_BINARY: ${{ inputs.cache_flink_binary }}
+          INPUT_PIN_EXACT: ${{ inputs.pin_exact_flink_version }}
+          INPUT_LOCATE_BINARY: ${{ inputs.locate_binary }}
+        run: bash .github/scripts/resolve_flink_version.sh
