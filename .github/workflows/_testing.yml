@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: bash .github/scripts/test_resolve_flink_version.sh
   specific-version:
     uses: ./.github/workflows/ci.yml
