@@ -38,3 +38,8 @@ tools/flink
 tools/flink-*
 tools/releasing/release
 tools/japicmp-output
+flink-python/.tox
+flink-python/dev/.uv
+flink-python/dev/.stage.txt
+flink-python/dev/download
+flink-python/dev/log
