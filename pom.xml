@@ -90,25 +90,27 @@ under the License.
         <surefire.module.config/>
 
         <!-- Maven plugin versions -->
-        <apache-rat-plugin.version>0.13</apache-rat-plugin.version>
+        <apache-rat-plugin.version>0.17</apache-rat-plugin.version>
         <checkstyle.version>10.18.2</checkstyle.version>
-        <cyclonedx-maven-plugin.version>2.9.1</cyclonedx-maven-plugin.version>
-        <directory-maven-plugin.version>0.1</directory-maven-plugin.version>
-        <exec-maven-plugin.version>3.6.2</exec-maven-plugin.version>
+        <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
+        <directory-maven-plugin.version>1.0</directory-maven-plugin.version>
+        <exec-maven-plugin.version>3.6.4</exec-maven-plugin.version>
         <google-java-format.version>1.24.0</google-java-format.version>
-        <japicmp-maven-plugin.version>0.18.5</japicmp-maven-plugin.version>
+        <japicmp-maven-plugin.version>0.28.0</japicmp-maven-plugin.version>
         <maven-checkstyle-plugin.version>3.3.1</maven-checkstyle-plugin.version>
-        <maven-compiler-plugin.version>3.14.1</maven-compiler-plugin.version>
-        <maven-eclipse-plugin.version>2.8</maven-eclipse-plugin.version>
+        <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
+        <maven-eclipse-plugin.version>2.10</maven-eclipse-plugin.version>
+        <!-- Updating past 3.1.0 is a breaking change:
+             its stricter dependency convergence check can fail connector builds. -->
         <maven-enforcer-plugin.version>3.1.0</maven-enforcer-plugin.version>
-        <maven-gpg-plugin.version>1.4</maven-gpg-plugin.version>
-        <maven-jar-plugin.version>2.4</maven-jar-plugin.version>
-        <maven-javadoc-plugin.version>3.8.0</maven-javadoc-plugin.version>
-        <maven-release-plugin.version>2.1</maven-release-plugin.version>
-        <maven-shade-plugin.version>3.6.1</maven-shade-plugin.version>
-        <maven-source-plugin.version>3.2.1</maven-source-plugin.version>
-        <maven-surefire-plugin.version>3.2.5</maven-surefire-plugin.version>
-        <spotless-maven-plugin.version>2.43.0</spotless-maven-plugin.version>
+        <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
+        <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
+        <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
+        <maven-release-plugin.version>3.3.1</maven-release-plugin.version>
+        <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>
+        <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+        <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
+        <spotless-maven-plugin.version>2.46.1</spotless-maven-plugin.version>
     </properties>
 
     <build>
@@ -276,59 +278,35 @@ under the License.
                     <configuration>
                         <consoleOutput>true</consoleOutput>
                         <excludeSubProjects>false</excludeSubProjects>
-                        <numUnapprovedLicenses>0</numUnapprovedLicenses>
-                        <licenses>
-                            <!-- Enforce this license:
-                                Licensed to the Apache Software Foundation (ASF) under one
-                                or more contributor license agreements.  See the NOTICE file
-                                distributed with this work for additional information
-                                regarding copyright ownership.  The ASF licenses this file
-                                to you under the Apache License, Version 2.0 (the
-                                "License"); you may not use this file except in compliance
-                                with the License.  You may obtain a copy of the License at
-                                  http://www.apache.org/licenses/LICENSE-2.0
-                                Unless required by applicable law or agreed to in writing,
-                                software distributed under the License is distributed on an
-                                "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-                                KIND, either express or implied.  See the License for the
-                                specific language governing permissions and limitations
-                                under the License.
-                            -->
-                            <license implementation="org.apache.rat.analysis.license.SimplePatternBasedLicense">
-                                <licenseFamilyCategory>AL2</licenseFamilyCategory>
-                                <licenseFamilyName>Apache License 2.0</licenseFamilyName>
-                                <notes/>
-                                <patterns>
-                                    <pattern>Licensed to the Apache Software Foundation (ASF) under one</pattern>
-                                </patterns>
-                            </license>
-                        </licenses>
-                        <licenseFamilies>
-                            <licenseFamily implementation="org.apache.rat.license.SimpleLicenseFamily">
-                                <familyName>Apache License 2.0</familyName>
-                            </licenseFamily>
-                        </licenseFamilies>
-                        <excludes>
+                        <counterMax>Unapproved:0</counterMax>
+                        <inputIncludes>
+                            <!-- RAT's built-in excludes contain "**/core" (meant for core dumps), which would
+                                 skip every directory, and hence every Java package, named "core". -->
+                            <inputInclude>**/core</inputInclude>
+                        </inputIncludes>
+                        <inputExcludes>
                             <!-- Additional files like .gitignore etc.-->
-                            <exclude>**/.*/**</exclude>
-                            <exclude>**/*.prefs</exclude>
-                            <exclude>**/*.log</exclude>
+                            <inputExclude>**/.*/**</inputExclude>
+                            <inputExclude>**/*.prefs</inputExclude>
+                            <inputExclude>**/*.log</inputExclude>
 
                             <!-- ArchUnit violation stores  -->
-                            <exclude>**/archunit-violations/**</exclude>
+                            <inputExclude>**/archunit-violations/**</inputExclude>
 
                             <!-- Administrative files in the main trunk. -->
-                            <exclude>**/README.md</exclude>
-                            <exclude>.github/**</exclude>
+                            <inputExclude>**/README.md</inputExclude>
+                            <inputExclude>.github/**</inputExclude>
                             <!-- Build files -->
-                            <exclude>**/*.iml</exclude>
+                            <inputExclude>**/*.iml</inputExclude>
                             <!-- Generated content -->
-                            <exclude>tools/japicmp-output/**</exclude>
-                            <exclude>**/target/**</exclude>
+                            <inputExclude>tools/japicmp-output/**</inputExclude>
+                            <inputExclude>**/target/**</inputExclude>
+                            <!-- Written next to the pom by shade executions that don't set dependencyReducedPomLocation -->
+                            <inputExclude>**/dependency-reduced-pom.xml</inputExclude>
 
                             <!-- Test resources -->
-                            <exclude>**/test/resources/**</exclude>
-                        </excludes>
+                            <inputExclude>**/test/resources/**</inputExclude>
+                        </inputExcludes>
                     </configuration>
                 </plugin>
 
