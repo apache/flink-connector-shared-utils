@@ -26,8 +26,6 @@ set -o pipefail
 
 ###########################
 
-TARGET_JAVA_VERSION=${TARGET_JAVA_VERSION:-8}
-
 if [ "$(uname)" == "Darwin" ]; then
     SHASUM="shasum -a 512"
 else

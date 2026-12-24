@@ -51,8 +51,11 @@ function deploy_staging_jars {
   set_pom_version "${version}"
 
   options="-Prelease,docs-and-source -DskipTests -DretryFailedDeploymentCount=10"
+  if [ -n "${TARGET_JAVA_VERSION:-}" ]; then
+    options="${options} -Dtarget.java.version=${TARGET_JAVA_VERSION}"
+  fi
   set +u
-  ${MVN} clean deploy ${options} -Dflink.version=${FLINK_VERSION} -Dtarget.java.version=${TARGET_JAVA_VERSION}
+  ${MVN} clean deploy ${options} -Dflink.version=${FLINK_VERSION}
   set -u
 
   cd "${RELEASE_DIR}"
