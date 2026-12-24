@@ -10,12 +10,12 @@ under `tools/releasing/shared`.
 Some scripts rely on environment variables to be set.  
 ```
 export NEW_VERSION=3.0.0
-export TARGET_JAVA_VERSION=8
 export RC_NUM=1
 export PROJECT=flink-connector-<project>
 export REMOTE=origin
 ```
 These are checked at the start of each script.  
+Set `TARGET_JAVA_VERSION` only to release for another Java version than the default of the connector.  
 Any instance of `${some_variable}` in this document refers to an environment variable that is used by the respective
 script.
 
