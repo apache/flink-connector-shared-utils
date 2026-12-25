@@ -24,7 +24,7 @@ jobs:
       MVN_COMMON_OPTIONS: -U -B --no-transfer-progress
     strategy:
       matrix:
-        java: [11, 17]
+        java: [11, 17, 21, 25]
     steps:
       - uses: actions/checkout@v6
 
