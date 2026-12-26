@@ -105,10 +105,7 @@ under the License.
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
         <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>
-        <!-- Deliberately pinned below the version supplied by the Apache parent: bumping
-        surefire changes test forking behaviour across every connector and belongs in its own
-        ticket. -->
-        <maven-surefire-plugin.version>3.2.5</maven-surefire-plugin.version>
+        <maven-surefire-plugin.version>3.7.0</maven-surefire-plugin.version>
         <spotless-maven-plugin.version>2.46.1</spotless-maven-plugin.version>
     </properties>
 
@@ -600,6 +597,9 @@ under the License.
                                     <include>${test.unit.pattern}</include>
                                 </includes>
                                 <excludes>
+                                    <!-- These excludes replace surefire's default one for nested classes.
+                                         The outer class already runs its @Nested classes. -->
+                                    <exclude>**/*$*</exclude>
                                     <exclude>${additionalExcludes}</exclude>
                                 </excludes>
                                 <forkCount>${flink.forkCountUnitTest}</forkCount>
@@ -619,6 +619,9 @@ under the License.
                                 </includes>
                                 <excludes>
                                     <exclude>${test.unit.pattern}</exclude>
+                                    <!-- These excludes replace surefire's default one for nested classes.
+                                         The outer class already runs its @Nested classes. -->
+                                    <exclude>**/*$*</exclude>
                                     <exclude>${additionalExcludes}</exclude>
                                 </excludes>
                                 <forkCount>${flink.forkCountITCase}</forkCount>
