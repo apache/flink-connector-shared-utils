@@ -107,8 +107,23 @@ jobs:
 
           mvn clean install ${{ env.MVN_COMMON_OPTIONS }} \
             ${{ env.MVN_CONNECTION_OPTIONS }} \
+            -Dpython.infra.download.skip=true \
             -Dlog4j.configurationFile=file://$(pwd)/tools/ci/log4j.properties \
             | tee ${{ env.MVN_BUILD_OUTPUT_FILE }}
+
+      # Has to run after the build, because 'mvn clean' deletes the scripts. No sparse-checkout: it
+      # fetches the file contents in a second request, which actions/checkout doesn't retry.
+      - name: Check out the Python scripts
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-utils
+          persist-credentials: false
+
+      - name: Copy the Python scripts
+        run: |
+          cp .shared-utils/python/{build-wheels.sh,glibc_version_fix.h,install_command.sh,lint-python.sh} flink-python/dev/
 
       - name: Run Python test
         timeout-minutes: ${{ inputs.timeout_test }}
