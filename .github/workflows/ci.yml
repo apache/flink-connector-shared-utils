@@ -339,6 +339,7 @@ jobs:
             ${{ env.MVN_DEPENDENCY_CONVERGENCE }} \
             ${{ env.MVN_ARCHUNIT_TESTS }} \
             ${{ env.MVN_CONNECTION_OPTIONS }} \
+            -Dpython.infra.download.skip=true \
             -Dlog4j.configurationFile=file://$(pwd)/tools/ci/log4j.properties \
             | tee ${{ env.MVN_BUILD_OUTPUT_FILE }}
 
